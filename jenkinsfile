@@ -1,0 +1,93 @@
+
+pipeline {
+    agent any
+
+    options {
+        timestamps()
+        timeout(time: 15, unit: 'MINUTES')
+    }
+
+    environment {
+        IMAGE_NAME = 'devops-final-cicd'
+        CONTAINER_NAME = 'devops-final-cicd-app'
+        HOST_PORT = '8085'
+    }
+
+    stages {
+
+        stage('Checkout') {
+            steps {
+                echo 'Checking out source code from GitHub...'
+                checkout scm
+            }
+        }
+
+        stage('Build') {
+            steps {
+                echo 'Building Docker image...'
+
+                sh '''
+                    docker build \
+                      -t ${IMAGE_NAME}:${BUILD_NUMBER} .
+                '''
+            }
+        }
+
+        stage('Test') {
+            steps {
+                echo 'Running automated application tests...'
+
+                sh '''
+                    docker run --rm \
+                      -v "$WORKSPACE/test_app.py:/app/test_app.py:ro" \
+                      ${IMAGE_NAME}:${BUILD_NUMBER} \
+                      python -m pytest -q /app/test_app.py
+                '''
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                echo 'Deploying Flask application...'
+
+                sh '''
+                    docker rm -f ${CONTAINER_NAME} \
+                      2>/dev/null || true
+
+                    docker run -d \
+                      --name ${CONTAINER_NAME} \
+                      --restart unless-stopped \
+                      -p ${HOST_PORT}:5000 \
+                      ${IMAGE_NAME}:${BUILD_NUMBER}
+                '''
+            }
+        }
+
+        stage('Verify') {
+            steps {
+                echo 'Verifying deployed application...'
+
+                sh '''
+                    docker exec ${CONTAINER_NAME} \
+                      python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=10).read().decode())"
+                '''
+            }
+        }
+
+    }
+
+    post {
+        success {
+            echo 'SUCCESS: CI/CD pipeline completed!'
+            echo 'Application deployed on port 8085.'
+        }
+
+        failure {
+            echo 'FAILED: Review the Jenkins console output.'
+        }
+
+        always {
+            echo 'Pipeline execution finished.'
+        }
+    }
+}
